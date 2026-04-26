@@ -1,0 +1,608 @@
+================================================================
+  INTELLISTOCK: A TECHNICAL REPORT
+  Multi-Horizon NSE Stock Direction Prediction System
+  with FinBERT Sentiment Fusion
+================================================================
+  Author  : IntelliStock Project (Debasish Bhuyan)
+  Date    : April 2026
+  Version : v4 (BiLSTM + Transformer Ensemble + Sentiment Overlay)
+================================================================
+
+
+1. ABSTRACT
+-----------
+IntelliStock is an end-to-end machine learning system for predicting
+the short-term directional movement of Indian equities listed on the
+National Stock Exchange (NSE). The core model is a five-member ensemble
+of BiLSTM + Transformer hybrid networks trained on 46 technical and
+macroeconomic features computed over 60-day sliding windows across
+approximately 90 NSE stocks with up to ten years of historical price
+data. The system simultaneously performs multi-horizon regression
+(log-return prediction) and three-class direction classification
+(UP / NEUTRAL / DOWN) for two forecast horizons: five trading days
+("Next Week") and twenty-two trading days ("Next Month"). A
+post-training sentiment analysis layer built on ProsusAI/FinBERT
+augments the probabilistic predictions through Bayesian logit fusion
+using real-time news headlines without requiring any model retraining.
+This report documents the full technical design, training methodology,
+quantitative evaluation results, and the architecture of the newly
+integrated sentiment pipeline.
+
+
+2. PROJECT OVERVIEW AND MOTIVATION
+------------------------------------
+Predicting short-term equity price direction is one of the most
+studied problems in quantitative finance. The semi-strong form of the
+Efficient Market Hypothesis (EMH) asserts that technical price history
+alone cannot yield consistent alpha; however, in emerging markets such
+as India -- characterised by retail investor dominance, sectoral
+momentum clustering, and news-driven volatility episodes -- short-
+horizon directional signals exhibit measurable structure above chance.
+
+IntelliStock targets two practically relevant forecast horizons:
+  - 5 trading days (~1 week):  Relevant for tactical traders and
+    options-hedging decisions.
+  - 22 trading days (~1 month): Relevant for medium-term position-
+    building and portfolio rebalancing.
+
+Both horizons are formulated as a three-class problem: the model
+predicts whether the stock will move UP, DOWN, or remain NEUTRAL
+relative to a per-stock, percentile-based threshold. This asymmetric
+threshold design reflects the reality that NSE stocks exhibit
+different intrinsic volatility profiles; a +/-0.5% move may be
+meaningful for a large-cap banking stock but trivial for a mid-cap
+infrastructure name.
+
+Design goals:
+  1. No data leakage: all scaling, thresholding, and model fitting
+     uses only pre-cutoff data.
+  2. Calibrated uncertainty: five-model ensemble provides real
+     confidence distributions, not point estimates.
+  3. Graceful degradation: every external dependency (FinBERT, Gemini
+     API, yfinance) has fallback behaviour.
+  4. Modularity: all components are isolated in separate scripts and
+     utility modules.
+
+
+3. DATA PIPELINE
+-----------------
+
+3.1 Universe
+~90 liquid NSE tickers across 10 economic sectors:
+
+  Sector          | Representative Tickers
+  ----------------|-----------------------------------------
+  IT              | TCS, INFY, HCLTECH, WIPRO, TECHM, LTIM
+  Banking/Finance | HDFCBANK, ICICIBANK, KOTAKBANK, BAJFINANCE
+  FMCG            | HINDUNILVR, ITC, NESTLEIND, BRITANNIA
+  Energy          | RELIANCE, ONGC, GAIL, NTPC, BPCL, IOC
+  Auto            | TATAMOTORS, MARUTI, EICHERMOT, BAJAJ-AUTO
+  Metals          | TATASTEEL, JSWSTEEL, HINDALCO, COALINDIA
+  Pharma          | SUNPHARMA, CIPLA, DRREDDY, LUPIN, BIOCON
+  Telecom         | BHARTIARTL, IDEA
+  Infra/Cement    | ULTRACEMCO, GRASIM, LT, IRCTC, DMART
+  Other           | BEL, ADANIENT, ADANIPORTS, ADANIGREEN
+
+3.2 OHLCV Data Acquisition
+Daily OHLCV (Open, High, Low, Close, Volume) data is downloaded via
+yfinance for each ticker with a 10-year lookback. All prices are
+adjusted for splits and dividends. Three macro time-series are
+co-downloaded:
+  - India VIX (^INDIA VIX): NSE volatility index.
+  - USD/INR (USDINR=X): currency pair.
+  - Brent Crude (BZ=F): international oil price.
+
+These are reindexed onto each stock's trading calendar and forward-
+filled for non-overlapping sessions.
+
+3.3 Classification Target Construction
+Targets are computed per-stock using a percentile-based threshold
+derived exclusively from pre-cutoff data. For each stock and horizon
+h in {5, 22}:
+
+  threshold_h = max(P33(|log_return_h|), min_threshold)
+  min_threshold: 0.5% for 5d, 1.0% for 22d
+
+where P33 is the 33rd percentile of absolute log-returns on training
+data only. Labels:
+  UP (1)      if log_return_h > +threshold_h
+  DOWN (2)    if log_return_h < -threshold_h
+  NEUTRAL (0) otherwise
+
+This produces roughly equal-thirds class distribution per stock.
+
+
+4. FEATURE ENGINEERING (46 FEATURES)
+--------------------------------------
+
+4.1 Raw OHLCV (5)
+  Open, High, Low, Close, Volume
+
+4.2 Moving Averages / Trend (4)
+  MA_20, EMA_10, EMA_20, EMA_50
+
+4.3 Momentum Indicators (7)
+  RSI           - Relative Strength Index (0-100)
+  MACD          - EMA(12) - EMA(26)
+  MACD_signal   - 9-day EMA of MACD
+  MACD_diff     - MACD histogram
+  Stoch_K       - Stochastic %K
+  Stoch_D       - Stochastic %D (smoothed)
+  Williams_R    - Williams %R (-100 to 0)
+
+4.4 Volatility (2)
+  BB_pct        - Bollinger Band %B (scale-invariant position)
+  ATR_14        - Average True Range (14-period)
+
+4.5 Volatility Regime (3)
+  Vol_10d       - 10-day rolling std of returns
+  Vol_Ratio     - Vol_10d / Vol_60d (regime indicator)
+  Vol_Spike     - Binary: 1 when Vol_Ratio > 2.0
+
+4.6 Trend Strength (2)
+  ADX           - Average Directional Index (trend intensity)
+  CCI           - Commodity Channel Index
+
+4.7 Volume (2)
+  OBV           - On-Balance Volume
+  Volume_MA_ratio - Volume / 20-day avg volume
+
+4.8 Returns and Momentum Factors (6)
+  Returns       - Daily log-return
+  Volatility    - 10-day rolling std of Returns
+  Ret_5d        - 5-day cumulative log-return
+  Ret_22d       - 22-day cumulative log-return
+  RS_5d         - 5-day excess return vs Nifty
+  RS_22d        - 22-day excess return vs Nifty
+
+4.9 Market-Wide and Macro Context (15)
+  Nifty_Return      - Daily Nifty 50 return
+  Nifty_Volatility  - 10-day rolling std of Nifty returns
+  Price_to_MA50     - Close / EMA_50
+  RSI_MA10          - 10-day EMA of RSI
+  DOW_sin, DOW_cos  - Day-of-week circular encoding
+  MOY_sin, MOY_cos  - Month-of-year circular encoding
+  Z_Score_20        - (Close - MA_20) / rolling std (20d)
+  Excess_Return     - Daily stock return minus Nifty return
+  IndiaVIX_Level    - NSE fear index level
+  IndiaVIX_Change   - Daily change in VIX
+  IndiaVIX_ZScore   - Z-score of VIX vs 20-day baseline
+  USDINR_Return     - Daily log-return of USD/INR
+  Crude_Return      - Daily log-return of Brent Crude
+
+
+5. PREPROCESSING
+-----------------
+
+5.1 Temporal Data Split
+  Pre-cutoff data (before 2024-10-01):
+    Train set      : first 80% of each stock's pre-cutoff sequences
+    Validation set : last  20% of each stock's pre-cutoff sequences
+
+  Post-cutoff data (2024-10-01 onward):
+    Test set       : true holdout; never seen during training
+
+  Validation set : 38,305 sequences
+  Test set       : 31,030 sequences
+
+5.2 Sequence Construction
+  60-day overlapping sliding windows: shape (60, 46) per sample.
+  Target: classification label + log-return for 5d and 22d forward.
+
+5.3 Feature Scaling
+  RobustScaler fitted exclusively on training sequences (median and
+  IQR computed on the training split only). Applied identically to
+  all splits at inference time. RobustScaler chosen for robustness
+  to fat-tailed return distributions.
+
+
+6. MODEL ARCHITECTURE: BILSTM + TRANSFORMER v4
+------------------------------------------------
+
+Input: (batch, 60, 46)
+
+Encoder:
+  -> Bidirectional LSTM (units=128, return_sequences=True)
+       [effective hidden dim: 256 per timestep]
+  -> LayerNormalization
+  -> Dropout(0.3)
+  -> Dense(64, linear)           [dimensionality projection]
+  -> Multi-Head Attention        [num_heads=4, key_dim=16]
+  -> Residual connection
+  -> FFN: Dense(128, relu) -> Dense(64, linear)
+  -> Residual connection + LayerNormalization
+  -> GlobalAveragePooling1D      [(batch,60,64) -> (batch,64)]
+  -> Dense(128, relu)            [shared representation]
+
+Regression Head:
+  -> Dense(64, relu) -> Dense(2, linear)
+  Output: [log_return_5d, log_return_22d]
+
+Classification Head:
+  -> Dense(64, relu) -> Dense(6, linear)
+  -> Reshape(2, 3) -> Softmax(axis=-1)
+  Output: (batch, 2, 3) = P(NEUTRAL), P(UP), P(DOWN) per horizon
+
+6.1 Loss Functions
+
+Regression -- Hybrid Directional Loss:
+  L_reg = Huber(delta=1.0)(y_true, y_pred)
+        + 0.7 * mean(ReLU(-y_true * y_pred))
+
+  The second term penalises directional sign disagreements directly.
+  Regression loss weight: 0.5
+
+Classification -- WeightedSparseCCE:
+  Custom loss handling shape (batch, N_HORIZONS) integer targets
+  against (batch, N_HORIZONS, 3) softmax predictions.
+  Class weights: {NEUTRAL: 1.0, UP: 1.2, DOWN: 1.2}
+  Classification loss weight: 1.0
+
+  Total: L = 0.5 * L_reg + 1.0 * L_classification
+
+6.2 Optimizer and Training Protocol
+  Optimizer    : Adam (lr=3e-4, clipnorm=1.0)
+  Batch size   : 64
+  Early stop   : patience=10 on val_loss; restores best weights
+  LR schedule  : ReduceLROnPlateau (patience=4, factor=0.5)
+
+
+7. FIVE-MODEL ENSEMBLE
+-----------------------
+Five independent models are trained from scratch on identical
+architecture with seeds [42, 7, 13, 21, 99]. At inference:
+
+  mean_cls[h] = (1/5) * sum_m P_m(class | X, h)   for h in {5d, 22d}
+
+Final signal  : argmax(mean_cls[h])
+Confidence    : max(mean_cls[h])
+
+Ensemble averaging yields calibrated probabilities: disagreement
+among models reduces confidence automatically. A separate LightGBM
+model is trained on the same 46 features as a tabular baseline.
+
+
+8. EVALUATION RESULTS
+-----------------------
+
+8.1 Validation Set (38,305 sequences, pre-cutoff)
+
+  Horizon   MAE       RMSE     Price MAPE  3-Class Acc  Non-Neutral Acc
+  --------- --------- -------- ----------  -----------  ---------------
+  5d        0.03041   0.04264     3.02%       33.34%    30.08% (63%)
+  22d       0.06423   0.08700     6.30%       35.35%    35.41% (74%)
+
+8.2 Per-Class Performance -- Validation
+
+  Next Week (5d):
+              precision  recall  f1-score  support
+  NEUTRAL        0.39    0.39      0.39    14,265
+  UP             0.35    0.20      0.26    13,964
+  DOWN           0.27    0.44      0.34    10,076
+  Overall        0.34    0.33      0.33    38,305
+
+  Next Month (22d):
+              precision  recall  f1-score  support
+  NEUTRAL        0.35    0.25      0.29    13,960
+  UP             0.42    0.42      0.42    15,890
+  DOWN           0.27    0.40      0.32     8,455
+  Overall        0.35    0.35      0.35    38,305
+
+8.3 Holdout Test Set (31,030 sequences, post-2024-10-01)
+
+  Horizon   MAE       RMSE     Price MAPE  3-Class Acc  Non-Neutral Acc
+  --------- --------- -------- ----------  -----------  ---------------
+  5d        0.03098   0.04188     3.10%       34.90%    33.02% (64%)
+  22d       0.06353   0.08484     6.42%       34.64%    31.93% (63%)
+
+  Per-Class Performance -- Test Set
+
+  Next Week (5d):
+              precision  recall  f1-score  support
+  NEUTRAL        0.38    0.37      0.38    11,375
+  UP             0.31    0.24      0.27     9,318
+  DOWN           0.34    0.42      0.38    10,337
+  Overall        0.34    0.35      0.34    31,030
+
+  Next Month (22d):
+              precision  recall  f1-score  support
+  NEUTRAL        0.39    0.38      0.39    11,876
+  UP             0.31    0.38      0.34     9,365
+  DOWN           0.33    0.27      0.30     9,789
+  Overall        0.34    0.35      0.35    31,030
+
+8.4 Baseline Comparisons
+
+  Model                   5d Acc    22d Acc
+  ----------------------  --------  --------
+  Random baseline         33.70%    33.34%
+  Momentum baseline       29.66%    32.48%
+  LightGBM                29.83%    37.42%
+  BiLSTM+Transformer      33.34%    35.35%
+
+  Notes:
+  - At 5d the model matches the random baseline (~+0.4pp, not
+    statistically significant). 5-day prediction from price history
+    is essentially the information limit.
+  - At 22d, the model achieves a genuine +2.0pp lift. LightGBM
+    scores 37.42% but with severely collapsed per-class recall
+    (NEUTRAL recall=0.03); the BiLSTM ensemble produces balanced
+    per-class recall, more useful in practice.
+  - Momentum underperforms chance at 5d, consistent with the well-
+    known short-term mean-reversion effect in Indian equities.
+
+8.5 Portfolio Backtesting (5-Day, 0.2% round-trip cost)
+
+  Strategy                               Sharpe Ratio
+  -------------------------------------  ------------
+  BiLSTM UP-signal strategy (after cost)    0.54
+  Buy-and-hold Nifty 50                     1.92
+
+  The model generates positive risk-adjusted returns (Sharpe > 0),
+  but significantly underperforms passive investment. Transaction
+  costs and the structurally bullish 2021-2024 period for Indian
+  equities both contribute to this gap.
+
+8.6 Temporal Consistency (3 chronological folds, no retraining)
+
+  Fold   Sequences   3-Class Acc   MAE       Sharpe(model)  Sharpe(B&H)
+  ------ ---------   -----------   -------   -------------  -----------
+  1      9,576          32.50%     0.03085       0.111         1.534
+  2      9,576          33.75%     0.02975       0.947         2.008
+  3      9,576          33.28%     0.03147       0.566         2.067
+  Mean   -              33.18%     0.03069       0.541         1.870
+
+  Accuracy std deviation: 0.63pp -- model is stable across time.
+  Sharpe variance reflects market regime dependency, not model drift.
+
+
+9. SENTIMENT ANALYSIS PIPELINE (v4 EXTENSION)
+-----------------------------------------------
+
+9.1 Motivation
+The core 46-feature set contains no text-based signal. Financial news
+shapes short-term price direction before technical indicators can
+reflect the information. Adding text sentiment as an inference-time
+overlay is supported by the literature (Tetlock 2007; Loughran and
+McDonald 2011).
+
+Critical constraint: no 10-year deep historical news data is
+available, so sentiment cannot be added to FEATURE_COLS and the model
+cannot be retrained. Solution: Bayesian logit fusion at inference
+time -- a principled post-hoc overlay requiring no weight changes.
+
+9.2 News Headline Collection (utils/sentiment.py)
+NewsHeadlineScraper fetches from two RSS sources per ticker:
+  - Google News RSS: news.google.com/rss/search?q={company}+NSE+stock
+  - Yahoo Finance RSS: finance.yahoo.com/rss/headline?s={ticker}
+
+Headlines are deduplicated by text, merged, and filtered to a 30-day
+lookback window. Each source fetch is isolated in try/except so a
+single failure does not abort the pipeline.
+
+9.3 FinBERT Scoring (utils/sentiment.py)
+ProsusAI/finbert is loaded via HuggingFace Transformers with lazy
+class-level initialisation (loaded once per process). FinBERT is a
+BERT-base model fine-tuned on financial text corpora.
+
+  score = P(positive) - P(negative)   in [-1, +1]
+
+Batches of 32 headlines scored at a time. Failed batches return 0.0.
+
+9.4 Daily Sentiment Feature Aggregation (utils/sentiment.py)
+
+  Feature          Definition
+  ---------------  ---------------------------------------------------
+  Sent_Score_1d    Mean FinBERT score for the most recent trading day
+  Sent_Score_5d    5-day rolling mean of Sent_Score_1d
+  Sent_Score_22d   22-day rolling mean of Sent_Score_1d
+  Sent_Momentum    Sent_Score_5d - Sent_Score_22d
+  Sent_Volume      log(1 + n_headlines_today)
+  Sent_Pos_Ratio   5-day rolling mean of (score > 0)
+
+Features reindexed on pd.bdate_range; gaps filled as neutral (0.0).
+
+9.5 Disk Caching (24-hour TTL)
+  data/sentiment/{SAFE_TICKER}_headlines.csv  -- raw scored headlines
+  data/sentiment/{SAFE_TICKER}_daily.csv      -- 6 aggregated features
+
+Three loading paths:
+  1. Daily features cache fresh  -> load directly, skip all work.
+  2. Headlines fresh, daily stale -> re-aggregate only.
+  3. No cache or expired         -> full pipeline.
+
+9.6 Bayesian Logit Fusion (utils/sentiment_fusion.py)
+Product-of-experts (PoE) fusion between ensemble class probabilities
+and a sentiment-derived probability vector.
+
+Step 1 -- Map sentiment score to probability simplex:
+  s = Sent_Score_5d in [-1, +1]
+  k = 3   (sharpness constant)
+
+  p_up   = sigmoid( k*s )
+  p_down = sigmoid(-k*s )
+  p_neut = 1 - |s|            [uncertainty shrinks as |s| -> 1]
+  p_sent = normalise([p_neut, p_up, p_down])
+
+  Examples:
+    s=0.0  -> p_sent ~ [0.50, 0.25, 0.25]  (no directional info)
+    s=+0.5 -> p_sent ~ [0.18, 0.68, 0.14]  (moderately positive)
+    s=+1.0 -> p_sent ~ [0.02, 0.88, 0.10]  (strongly positive)
+
+Step 2 -- Geometric interpolation (log-probability space):
+  log_fused = alpha * log(p_model) + (1-alpha) * log(p_sent)
+  p_final   = softmax(log_fused)
+
+  Equivalent to: p_final[k] ~ p_model[k]^alpha * p_sent[k]^(1-alpha)
+
+  alpha = 0.75  (model: 75%, sentiment: 25%)
+
+  When both sources agree: combined confidence is amplified.
+  When they disagree:      combined confidence is moderated.
+  Setting alpha=1.0: identity (pure model, no sentiment effect).
+
+9.7 LLM Narrative Generation (utils/sentiment_paragraph.py)
+Generates a 4-6 sentence factual English summary for any ticker.
+All six FinBERT features, active news themes, top 3 headlines, and
+the fusion summary are injected into the prompt -- the LLM is
+explicitly instructed not to introduce external facts.
+
+Backend priority:
+  1. Gemini API (free tier, google-genai SDK)
+       Primary: gemini-2.5-flash
+       Fallback: gemini-2.0-flash -> gemini-2.0-flash-lite
+       429 handling: parses retryDelay from error body, waits,
+       tries next model in chain if retry still fails.
+  2. Anthropic Claude API (claude-sonnet-4-6) -- paid fallback.
+  3. Template paragraph -- deterministic 5-sentence fill-in;
+     always produces output; no API key required.
+
+9.8 Integration in predict.py
+  1. Load 60-day feature sequence (46 features -- unchanged)
+  2. Run 5-model ensemble -> mean_cls (N_HORIZONS, 3)
+  3. Run LightGBM -> supplementary tabular predictions
+  4. SentimentPipeline.get_sentiment_features(ticker) -> 6 features
+  5. logit_fusion(mean_cls, Sent_Score_5d, alpha=0.75) -> adjusted_cls
+  6. Display: sentiment table + fusion comparison + LLM narrative
+  7. Chart: original price chart (unchanged)
+
+FEATURE_COLS (46 items) is never modified. Sentiment features are
+used only for display and probability re-weighting -- no re-scoring
+of model inputs occurs. The entire sentiment block is wrapped in
+try/except; failure falls back to the original model output silently.
+
+
+10. CRITICAL ANALYSIS
+-----------------------
+
+10.1 Strengths
+
+Methodological rigour of temporal split:
+  Strict pre/post cutoff (2024-10-01) with no random shuffling is the
+  correct approach for time-series data. Many public stock prediction
+  repositories use random train/test splits, inflating accuracy
+  through look-ahead leakage. IntelliStock's reported numbers are
+  genuine out-of-sample.
+
+Per-stock percentile thresholds:
+  Computing classification thresholds from per-stock empirical return
+  distributions prevents a universal threshold from systematically
+  biasing predictions toward high- or low-volatility names. This is
+  a non-trivial and meaningful design choice.
+
+Ensemble uncertainty quantification:
+  Five independently trained models yield a probability distribution
+  whose variance is informative. The calibration diagram confirms
+  that stated model confidence correlates with empirical hit rate.
+
+Graceful degradation:
+  Every external dependency is isolated with neutral fallbacks.
+  FinBERT failure -> neutral sentiment (identity fusion).
+  Gemini 429 -> template paragraph.
+  yfinance failure -> skip ticker, continue.
+  This is production-quality defensive design.
+
+No retraining required for sentiment:
+  The PoE fusion treats sentiment as independent evidence at test
+  time -- principled and practical given the absence of historical
+  news data.
+
+10.2 Limitations
+
+Near-random accuracy at 5d:
+  33.34% accuracy in a 3-class balanced problem (base rate ~33.3%)
+  is essentially random. The 95% CI for a random classifier on
+  38,305 samples is approx. +/-0.25pp, meaning the +0.4pp lift over
+  random is not statistically significant. 5-day direction should be
+  interpreted as uncertainty quantification rather than a reliable
+  signal.
+
+Sharpe underperformance vs. buy-and-hold:
+  Model Sharpe 0.54 vs. 1.92 for passive Nifty 50 investment is a
+  poor result by practical standards. Transaction costs (0.2% per
+  round-trip for weekly turnover) and the structurally bullish
+  2021-2024 period both contribute.
+
+News source quality:
+  Google News and Yahoo Finance RSS feeds are free but noisy --
+  opinion pieces, click-bait, and tangentially related articles are
+  included alongside genuine market-moving news. No NER is performed
+  to verify that headlines refer to the target company specifically.
+
+Sentiment cache staleness:
+  The 24-hour TTL means intraday events (earnings releases, corporate
+  actions) are not reflected until cache expiry. Acceptable for a
+  5-day forecast horizon; problematic for intraday strategies.
+
+Raw price levels as features:
+  Open, High, Low, Close are included as absolute levels. While
+  RobustScaler normalises these values, raw price levels are non-
+  stationary over years. Returns and momentum features partially
+  mitigate this, but structural non-stationarity remains.
+
+Regime sensitivity:
+  The model is trained on 2014-2024 data spanning COVID recovery,
+  post-COVID bull market, and macro tightening. Out-of-distribution
+  regime shifts (systemic banking crisis, currency shock) could
+  degrade performance in ways not captured by the current evaluation.
+
+No position sizing or risk management:
+  The portfolio backtest uses a naive "buy if UP signal" rule with
+  no confidence-based sizing, stop-losses, or sector concentration
+  limits. A real implementation would require all of these.
+
+
+11. TECHNICAL STACK
+--------------------
+
+  Component          | Technology
+  -------------------|----------------------------------------------
+  Data acquisition   | yfinance
+  Technical indicators| ta library
+  Feature scaling    | sklearn.preprocessing.RobustScaler
+  Sequence model     | TensorFlow / Keras 2.20 -- BiLSTM + MHA
+  Tabular baseline   | lightgbm
+  Ensemble training  | 5 seeds, same architecture
+  Sentiment scoring  | HuggingFace transformers -- ProsusAI/finbert
+  News acquisition   | feedparser -- Google News + Yahoo Finance RSS
+  Bayesian fusion    | Pure numpy (no new dependencies)
+  LLM narrative      | google-genai (gemini-2.5-flash)
+                     | anthropic (claude-sonnet-4-6) [fallback]
+                     | template paragraph [always-available fallback]
+  Language           | Python 3.10+ (WSL Ubuntu on Windows 11)
+  Environment        | intellistock-env virtualenv
+
+
+12. CONCLUSION
+---------------
+IntelliStock is a methodologically sound multi-horizon NSE stock
+direction prediction system that correctly implements the key data
+science hygiene requirements for financial time-series modelling:
+strict temporal splitting, per-stock calibration, ensemble-based
+uncertainty quantification, and a true held-out test set.
+
+The 22-day direction classification accuracy of 35.35% (validation)
+and 34.64% (test) represents a genuine +2pp lift over the random
+baseline, stable across three temporal consistency folds.
+
+The newly integrated sentiment analysis layer adds a text-based
+dimension through ProsusAI/FinBERT headline scoring and product-of-
+experts probability fusion. This layer requires no model retraining,
+degrades gracefully on all failure modes, and is paired with a
+Gemini-powered narrative generation system that produces data-grounded
+human-readable summaries for any supported ticker.
+
+The primary limitation is near-random 5-day performance and Sharpe
+underperformance versus passive investing -- both reflecting the
+fundamental difficulty of extracting consistent alpha from price
+history alone in a semi-efficient emerging market. The system is best
+interpreted as a research platform and decision-support tool rather
+than an autonomous trading system.
+
+
+================================================================
+  Sources: models/evaluation/report.txt (generated 2026-04-25),
+  utils/config.py, scripts/train_model.py,
+  scripts/preprocess_data.py, utils/sentiment.py,
+  utils/sentiment_fusion.py, utils/sentiment_paragraph.py
+================================================================

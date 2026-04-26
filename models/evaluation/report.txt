@@ -1,0 +1,153 @@
+================================================================
+  INTELLISTOCK — EVALUATION REPORT (v4)
+  Generated: 2026-04-25 20:14
+================================================================
+
+DATASET
+  Validation sequences : 38,305
+  Target horizons      : [5, 22] trading days
+  Classification       : 3-class (NEUTRAL=0, UP=1, DOWN=2)
+
+BILSTM+TRANSFORMER — VALIDATION METRICS PER HORIZON
+  Next Week    ( 5d)
+    MAE              = 0.03041  (log-return units)
+    RMSE             = 0.04264
+    Price MAPE       = 3.02%
+    3-Class Acc      = 33.34%
+    Non-Neutral Acc  = 30.08%  (63% coverage)
+
+  Next Month   (22d)
+    MAE              = 0.06423  (log-return units)
+    RMSE             = 0.08700
+    Price MAPE       = 6.30%
+    3-Class Acc      = 35.35%
+    Non-Neutral Acc  = 35.41%  (74% coverage)
+
+BILSTM — PER-CLASS PRECISION / RECALL / F1 (Validation)
+  Next Week (5d):
+              precision    recall  f1-score   support
+
+     NEUTRAL       0.39      0.39      0.39     14265
+          UP       0.35      0.20      0.26     13964
+        DOWN       0.27      0.44      0.34     10076
+
+    accuracy                           0.33     38305
+   macro avg       0.34      0.34      0.33     38305
+weighted avg       0.35      0.33      0.33     38305
+
+
+  Next Month (22d):
+              precision    recall  f1-score   support
+
+     NEUTRAL       0.35      0.25      0.29     13960
+          UP       0.42      0.42      0.42     15890
+        DOWN       0.27      0.40      0.32      8455
+
+    accuracy                           0.35     38305
+   macro avg       0.35      0.36      0.35     38305
+weighted avg       0.36      0.35      0.35     38305
+
+
+PORTFOLIO METRICS (5-Day Horizon, UP-signal strategy)
+  Transaction cost     = 0.2% per round-trip
+  Sharpe Ratio (UP-signal, after costs) = 0.5406
+  Sharpe Ratio (buy-and-hold)           = 1.9204
+
+TEMPORAL CONSISTENCY (3 chronological folds, same model, 5-day)
+  Note: this is NOT walk-forward — the model is not retrained per fold.
+  It shows performance stability across time, not generalization.
+  Fold size: 9576 sequences each
+  Fold 1 [0:9576]  3-ClassAcc=32.50%  MAE=0.03085  Sharpe(model, after costs)=0.111  Sharpe(B&H)=1.534
+  Fold 2 [9576:19152]  3-ClassAcc=33.75%  MAE=0.02975  Sharpe(model, after costs)=0.947  Sharpe(B&H)=2.008
+  Fold 3 [19152:28728]  3-ClassAcc=33.28%  MAE=0.03147  Sharpe(model, after costs)=0.566  Sharpe(B&H)=2.067
+  Mean 3-ClassAcc = 33.18%
+  Mean Sharpe (model, after costs) = 0.541
+
+BASELINE COMPARISONS
+  Next Week (5d):  Random=33.70%  Momentum=29.66%  Model=33.34%  (lift vs random: -0.4pp)
+  Next Month (22d):  Random=33.34%  Momentum=32.48%  Model=35.35%  (lift vs random: +2.0pp)
+
+LIGHTGBM BASELINE
+  LightGBM Next Week (5d)  3-ClassAcc=29.83%
+              precision    recall  f1-score   support
+
+     NEUTRAL       0.39      0.04      0.07     14265
+          UP       0.35      0.35      0.35     13964
+        DOWN       0.26      0.59      0.36     10076
+
+    accuracy                           0.30     38305
+   macro avg       0.33      0.33      0.26     38305
+weighted avg       0.34      0.30      0.25     38305
+
+  LightGBM Next Month (22d)  3-ClassAcc=37.42%
+              precision    recall  f1-score   support
+
+     NEUTRAL       0.40      0.03      0.06     13960
+          UP       0.42      0.74      0.54     15890
+        DOWN       0.22      0.25      0.23      8455
+
+    accuracy                           0.37     38305
+   macro avg       0.35      0.34      0.28     38305
+weighted avg       0.37      0.37      0.30     38305
+
+
+================================================================
+  TRUE HOLDOUT TEST SET (post 2024-10-01 — never seen during training)
+================================================================
+  Next Week    ( 5d)
+    MAE              = 0.03098
+    RMSE             = 0.04188
+    Price MAPE       = 3.10%
+    3-Class Acc      = 34.90%
+    Non-Neutral Acc  = 33.02%  (64% coverage)
+
+  Next Month   (22d)
+    MAE              = 0.06353
+    RMSE             = 0.08484
+    Price MAPE       = 6.42%
+    3-Class Acc      = 34.64%
+    Non-Neutral Acc  = 31.93%  (63% coverage)
+
+  PER-CLASS PRECISION / RECALL / F1 (Test Set)
+  Next Week (5d):
+              precision    recall  f1-score   support
+
+     NEUTRAL       0.38      0.37      0.38     11375
+          UP       0.31      0.24      0.27      9318
+        DOWN       0.34      0.42      0.38     10337
+
+    accuracy                           0.35     31030
+   macro avg       0.34      0.34      0.34     31030
+weighted avg       0.35      0.35      0.35     31030
+
+
+  Next Month (22d):
+              precision    recall  f1-score   support
+
+     NEUTRAL       0.39      0.38      0.39     11876
+          UP       0.31      0.38      0.34      9365
+        DOWN       0.33      0.27      0.30      9789
+
+    accuracy                           0.35     31030
+   macro avg       0.34      0.34      0.34     31030
+weighted avg       0.35      0.35      0.35     31030
+
+
+
+OUTPUTS
+  error_distribution.png        — regression error histogram per horizon
+  mape_by_sector.png            — per-sector MAE by horizon
+  simulated_portfolio.png       — model vs buy-and-hold (with transaction costs)
+  actual_vs_predicted.png       — scatter: actual vs predicted log-returns
+  predicted_vs_actual_price.png — time-series: predicted vs actual (5-day)
+  monthly_mape.png              — monthly MAE drift (5-day)
+  confusion_5d.png              — BiLSTM val confusion matrix: 5-day
+  confusion_22d.png             — BiLSTM val confusion matrix: 22-day
+  lgbm_confusion_5d.png         — LightGBM confusion matrix: 5-day
+  lgbm_confusion_22d.png        — LightGBM confusion matrix: 22-day
+  filtered_accuracy.png         — accuracy vs confidence threshold (dual-axis)
+  uncertainty_distribution.png  — distribution of max class probability
+  calibration.png               — reliability diagram (UP/DOWN class calibration)
+  test_confusion_5d.png         — BiLSTM test set confusion matrix: 5-day
+  test_confusion_22d.png        — BiLSTM test set confusion matrix: 22-day
+================================================================

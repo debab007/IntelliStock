@@ -1,0 +1,15 @@
+tensorflow==2.20.0
+pandas==2.3.3
+numpy==2.3.5
+scikit-learn==1.7.2
+yfinance==0.2.66
+ta==0.10.2
+joblib==1.5.2
+matplotlib==3.10.7
+# ── Sentiment pipeline (added for FinBERT + Claude paragraph) ────────────────
+# CPU-only torch recommended: pip install torch --index-url https://download.pytorch.org/whl/cpu
+torch>=2.0.0
+transformers>=4.40.0
+feedparser>=6.0.0
+google-genai>=1.0.0
+anthropic>=0.40.0

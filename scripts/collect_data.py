@@ -1,7 +1,25 @@
+"""
+Step 1 — Download historical OHLCV data for 90 NSE stocks and the Nifty 50 index.
+
+Uses yfinance to pull daily data from 2015-01-01 to today and saves each
+ticker as a CSV in data/raw/.  Skips any ticker that returns an empty
+DataFrame (delisted or bad symbol) and logs a warning instead of crashing.
+
+Run: python scripts/collect_data.py
+"""
+
 import os
+import logging
 from datetime import datetime
 import yfinance as yf
 import pandas as pd
+
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s  %(levelname)s  %(message)s",
+    datefmt="%H:%M:%S",
+)
+logger = logging.getLogger(__name__)
 
 TICKERS = [
     # IT & Technology (10)
@@ -38,45 +56,72 @@ TICKERS = [
 
     # Construction, Infra & Cement (10)
     "ULTRACEMCO.NS", "GRASIM.NS", "SHREECEM.NS", "AMBUJACEM.NS", "ACC.NS",
-    "ADANIPORTS.NS", "L&T.NS", "IRCTC.NS", "DMART.NS", "BEL.NS"
+    "ADANIPORTS.NS", "L&T.NS", "IRCTC.NS", "DMART.NS", "BEL.NS",
 ]
 
+# Market indices and macro data — downloaded as global features for all stocks
+INDICES = [
+    "^NSEI",       # Nifty 50 — broad market benchmark
+    "^INDIAVIX",   # India VIX — NSE fear/sentiment index
+    "USDINR=X",    # USD/INR exchange rate — rupee strength
+    "BZ=F",        # Brent Crude — oil price (India is a major importer)
+]
 
 START_DATE = "2015-01-01"
 END_DATE = datetime.today().strftime("%Y-%m-%d")
-
 DATA_DIR = "data/raw"
 os.makedirs(DATA_DIR, exist_ok=True)
 
-for ticker in TICKERS:
-    print(f"Downloading {ticker}...")
 
-    df = yf.download(
-        tickers=ticker,
-        start=START_DATE,
-        end=END_DATE,
-        group_by="column",
-        auto_adjust=False,
-    )
+def download_and_save(ticker: str) -> None:
+    """
+    Download OHLCV history for one ticker and save it to data/raw/.
 
-    # -------- FIX MULTIINDEX COLUMNS --------
+    Skips silently (with a warning) if yfinance returns an empty DataFrame
+    or raises an exception — a single network failure or delisted symbol
+    will not abort the entire batch download.
+    """
+    logger.info(f"Downloading {ticker} ...")
+    try:
+        df = yf.download(
+            tickers=ticker,
+            start=START_DATE,
+            end=END_DATE,
+            group_by="column",
+            auto_adjust=False,
+        )
+    except Exception as exc:
+        logger.warning(f"  FAILED {ticker} — {exc}")
+        return
+
+    if df.empty:
+        logger.warning(f"  SKIPPED {ticker} — empty response (possibly delisted)")
+        return
+
     if isinstance(df.columns, pd.MultiIndex):
         df.columns = df.columns.get_level_values(0)
-
-    # Now df.columns = ["Close", "High", "Low", "Open", "Volume"]
 
     df = df.dropna()
     df.index.name = "Date"
 
-    # Reorder columns so they are standard
-    cols = ["Open", "High", "Low", "Close", "Volume"]
-    df = df[cols]
+    available = [c for c in ["Open", "High", "Low", "Close", "Volume"] if c in df.columns]
+    df = df[available]
 
-    # -------- SAVE CLEAN CSV --------
-    filepath = os.path.join(DATA_DIR, ticker.replace(".", "_") + ".csv")
+    # Safe filename: strip special chars (e.g. ^INDIAVIX → INDIAVIX, USDINR=X → USDINR_X)
+    safe_name = ticker.replace("^", "").replace(".", "_").replace("=", "_")
+    filepath = os.path.join(DATA_DIR, safe_name + ".csv")
 
     if os.path.exists(filepath):
         os.remove(filepath)
 
     df.to_csv(filepath)
-    print(f"Saved CLEAN → {filepath}")
+    logger.info(f"Saved {len(df)} rows → {filepath}")
+
+
+for ticker in TICKERS:
+    download_and_save(ticker)
+
+for index in INDICES:
+    download_and_save(index)
+
+logger.info("All downloads complete.")

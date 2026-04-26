@@ -1,1 +1,21 @@
+# Generated / downloaded data (too large / regeneratable)
 data/*
+!data/indicators/
+
+# Python bytecode
+__pycache__/
+*.pyc
+*.pyo
+
+# Claude Code session data (contains local settings, not for repo)
+.claude/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+*.swp
