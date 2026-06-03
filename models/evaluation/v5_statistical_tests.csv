@@ -1,0 +1,8 @@
+test,precision,recall,f1,support,n_predicted,accuracy,statistic,p_value,reject_H0,P_hat,P_star,better_model,n_tickers_currently,backtest_start_year,estimated_delistings,bias_warning
+PerClass_DOWN_22d,0.2353,0.0007,0.0014,5825.0,17.0,,,,,,,,,,,
+PerClass_NEUTRAL_22d,0.6907,0.9967,0.816,22424.0,32358.0,,,,,,,,,,,
+PerClass_UP_22d,0.1908,0.0059,0.0114,4257.0,131.0,,,,,,,,,,,
+OverallAccuracy_22d,,,,,,0.6885,,,,,,,,,,
+PT_22d,,,,,,,-94.7695,0.0,True,0.6885,0.8661,,,,,
+DM_22d_vs_naive,,,,,,,39.4141,0.0,True,,,2.0,,,,
+SurvivorshipBias,,,,,,,,,,,,,89,2014,~15-25 (estimated; consult BSE historical data),"⚠  SURVIVORSHIP BIAS: Your backtest universe consists entirely of stocks that survived 2014–2024. The actual 2014 universe would have included stocks that subsequently delisted, went bankrupt, or were acquired — with systematically lower returns. See Ranse et al. (arXiv:2603.19380) for NSE-specific quantification. This bias likely inflates reported CAGR by 1–3% and Sharpe by 0.1–0.2."

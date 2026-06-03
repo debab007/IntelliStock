@@ -19,3 +19,8 @@ env/
 .DS_Store
 Thumbs.db
 *.swp
+
+# Large training artifacts (not needed in repo)
+checkpoints/
+lightning_logs/
+logs/

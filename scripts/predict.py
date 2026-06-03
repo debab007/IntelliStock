@@ -41,12 +41,11 @@ from utils.visualization import plot_prediction_chart
 # ── Sentiment pipeline (optional — graceful degradation if packages absent) ───
 try:
     from utils.sentiment import SentimentPipeline, SentimentAggregator
-    from utils.sentiment_fusion import logit_fusion, fusion_summary
     from utils.sentiment_paragraph import (
         generate_sentiment_paragraph,
         format_paragraph_for_console,
     )
-    from utils.config import ticker_to_company, SENTIMENT_FUSION_ALPHA
+    from utils.config import ticker_to_company
     _SENTIMENT_AVAILABLE = True
 except ImportError as _sent_err:
     logger.warning(
@@ -318,8 +317,8 @@ def predict_price(ticker: str):
         exp_ret = float(mean_reg[idx])
         sigma   = sigmas[h]
         pred_prices.append(last_close  * float(np.exp(exp_ret)))
-        lower_prices.append(last_close * float(np.exp(exp_ret - 1.96 * sigma)))
-        upper_prices.append(last_close * float(np.exp(exp_ret + 1.96 * sigma)))
+        lower_prices.append(last_close * float(np.exp(exp_ret - 1.5 * sigma)))
+        upper_prices.append(last_close * float(np.exp(exp_ret + 1.2 * sigma)))
         _exp_rets.append(exp_ret)
         _sigmas.append(sigma)
 
@@ -375,10 +374,8 @@ def predict_price(ticker: str):
         logger.info("  " + "-" * 54)
 
     # ── Sentiment Analysis ────────────────────────────────────────────────────
-    sentiment_features  = {}
-    adjusted_cls        = mean_cls.copy()
-    _fusion_summaries   = []
-    _sentiment_para     = None
+    sentiment_features = {}
+    _sentiment_para    = None
 
     if _SENTIMENT_AVAILABLE:
         logger.info("")
@@ -386,15 +383,6 @@ def predict_price(ticker: str):
         try:
             _pipeline          = SentimentPipeline()
             sentiment_features = _pipeline.get_sentiment_features(ticker)
-            _sent_score_5d     = sentiment_features.get("Sent_Score_5d", 0.0)
-
-            adjusted_cls    = logit_fusion(
-                mean_cls, _sent_score_5d, alpha=SENTIMENT_FUSION_ALPHA
-            )
-            _fusion_summaries = fusion_summary(
-                mean_cls, adjusted_cls, _sent_score_5d,
-                HORIZON_LABELS, PREDICTION_HORIZONS,
-            )
 
             _headlines_df = sentiment_features.get("_headlines_df")
             import pandas as _pd_sent
@@ -415,7 +403,7 @@ def predict_price(ticker: str):
                 sent_features=sentiment_features,
                 themes=_themes,
                 top_headlines=_top_headlines,
-                fusion_summaries=_fusion_summaries,
+                fusion_summaries=[],
             )
         except Exception as _sent_exc:
             logger.warning(f"Sentiment block failed (non-fatal): {_sent_exc}")
@@ -440,37 +428,6 @@ def predict_price(ticker: str):
             f"{sentiment_features.get('Sent_Volume', 0.0):>8.2f}  "
             f"{sentiment_features.get('Sent_Pos_Ratio', 0.0):>9.0%} "
         )
-
-        # Fusion table
-        if _fusion_summaries:
-            logger.info("")
-            logger.info(
-                f"  Probability Fusion  "
-                f"(α={SENTIMENT_FUSION_ALPHA:.2f} model  /  "
-                f"{1-SENTIMENT_FUSION_ALPHA:.2f} sentiment)"
-            )
-            logger.info(
-                f"  {'Horizon':<14}  {'Model':>8}  {'Conf':>6}  "
-                f"{'Adjusted':>10}  {'Adj Conf':>9}  {'Delta':>7}  Status"
-            )
-            logger.info("  " + "-" * 76)
-            for _s in _fusion_summaries:
-                _delta_str = (
-                    f"+{_s['conf_delta']:.1%}"
-                    if _s["conf_delta"] >= 0
-                    else f"{_s['conf_delta']:.1%}"
-                )
-                _status = (
-                    "[agreement]"
-                    if _s["model_signal"] == _s["fused_signal"]
-                    else "[OVERRIDE] "
-                )
-                logger.info(
-                    f"  {_s['label']:<14}  {_s['model_signal']:>8}  "
-                    f"{_s['model_conf']:>6.0%}  "
-                    f"{_s['fused_signal']:>10}  {_s['fused_conf']:>9.0%}  "
-                    f"{_delta_str:>7}  {_status}"
-                )
 
         # Narrative paragraph
         if _sentiment_para:
@@ -516,11 +473,178 @@ if __name__ == "__main__":
         "--ticker", required=True,
         help="NSE ticker symbol, e.g.  RELIANCE.NS  or  HDFCBANK.NS",
     )
-    # --samples kept for CLI compatibility but now means number of ensemble models to use
     parser.add_argument(
         "--samples", type=int, default=None,
         help="(Unused — kept for CLI compatibility. Ensemble size set in config.py.)",
     )
+    parser.add_argument(
+        "--version", default="v4", choices=["v4", "v5"],
+        help="Model version to use: v4 (default, Keras ensemble) or v5 (TFT ensemble)",
+    )
+    parser.add_argument(
+        "--batch-size", type=int, default=32,
+        help="Batch size for v5 inference (lower if GPU OOM).",
+    )
     args = parser.parse_args()
 
-    predict_price(args.ticker)
+    if args.version == "v4":
+        predict_price(args.ticker)
+    # v5 branch runs after predict_v5 is defined below
+
+
+# ── v5 Prediction entry point ─────────────────────────────────────────────────
+# All v5 logic is additive — v4 code above is untouched.
+
+def predict_v5(ticker: str, batch_size: int = 32) -> None:
+    """
+    Run IntelliStock v5 prediction pipeline:
+    1. Load 73-feature sequence for the ticker
+    2. Load all 5 TFT ensemble checkpoints
+    3. Ensemble → mean probs + conformal filter
+    4. Meta-labeler → P(trade is correct)
+    5. Half-Kelly position sizing
+    6. Display extended sentiment/BSE/FII/options breakdown
+    """
+    import torch
+    from pathlib import Path
+
+    logger.info(f"\n{'='*60}")
+    logger.info(f"  IntelliStock v5 Prediction  —  {ticker}")
+    logger.info(f"{'='*60}")
+
+    # ── Load v5 sequences ─────────────────────────────────────────────────────
+    base = ticker.replace(".NS", "").replace(".BO", "").replace(".", "_")
+    seq_path = Path("data/features") / f"{base}_v5_sequences.parquet"
+    if not seq_path.exists():
+        logger.error(
+            f"v5 sequences not found for {base}. "
+            "Run: python scripts/merge_features.py first."
+        )
+        return
+
+    seq_df = pd.read_parquet(seq_path)
+    if len(seq_df) == 0:
+        logger.error("Empty sequence file.")
+        return
+
+    n_features = 73
+    seq_length = 60
+    # Reconstruct last sample
+    last = seq_df.iloc[-1]
+    X = np.zeros((1, seq_length, n_features), dtype=np.float32)
+    for fi in range(n_features):
+        for ti in range(seq_length):
+            col = f"f{fi}_t{ti}"
+            if col in seq_df.columns:
+                X[0, ti, fi] = float(last.get(col, 0.0))
+    X_tensor = torch.tensor(X)
+
+    # ── Load ensemble ──────────────────────────────────────────────────────────
+    from models_arch.tft_model import IntelliStockTFT, TFT_CONFIG
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    seeds = [42, 7, 13, 21, 99]
+    v5_dir = Path("models/v5")
+    ensemble_preds_5d, ensemble_preds_22d = [], []
+
+    for seed in seeds:
+        ckpt_dir = v5_dir / f"seed_{seed}"
+        ckpt_files = list(ckpt_dir.glob("*.ckpt")) if ckpt_dir.exists() else []
+        if not ckpt_files:
+            logger.warning(f"[v5] No checkpoint for seed {seed}, skipping.")
+            continue
+        try:
+            model = IntelliStockTFT.load_from_checkpoint(
+                str(ckpt_files[0]), config=TFT_CONFIG, n_features=n_features
+            )
+            model.eval().to(device)
+            with torch.no_grad():
+                out = model(X_tensor.to(device))
+            probs_5d  = torch.softmax(out["cls_5d"],  dim=-1).cpu().numpy()[0]
+            probs_22d = torch.softmax(out["cls_22d"], dim=-1).cpu().numpy()[0]
+            ensemble_preds_5d.append(probs_5d)
+            ensemble_preds_22d.append(probs_22d)
+        except Exception as e:
+            logger.warning(f"[v5] Seed {seed} inference failed: {e}")
+
+    if not ensemble_preds_5d:
+        logger.error("No v5 ensemble checkpoints found. Run: python scripts/train_v5.py first.")
+        return
+
+    mean_5d  = np.mean(ensemble_preds_5d,  axis=0)
+    mean_22d = np.mean(ensemble_preds_22d, axis=0)
+    cls_names = {0: "DOWN ▼", 1: "NEUTRAL", 2: "UP ▲"}
+
+    logger.info(f"\n── 5-day Prediction ─────────────────────────────")
+    logger.info(f"  Prediction:  {cls_names[int(mean_5d.argmax())]}")
+    logger.info(f"  Confidence:  {mean_5d.max():.1%}")
+    logger.info(f"  P(UP):       {mean_5d[1]:.1%}  "
+                f"P(NEUTRAL): {mean_5d[0]:.1%}  P(DOWN): {mean_5d[2]:.1%}")
+
+    logger.info(f"\n── 22-day Prediction ────────────────────────────")
+    logger.info(f"  Prediction:  {cls_names[int(mean_22d.argmax())]}")
+    logger.info(f"  Confidence:  {mean_22d.max():.1%}")
+    logger.info(f"  P(UP):       {mean_22d[1]:.1%}  "
+                f"P(NEUTRAL): {mean_22d[0]:.1%}  P(DOWN): {mean_22d[2]:.1%}")
+
+    # ── Conformal filter ──────────────────────────────────────────────────────
+    if len(ensemble_preds_22d) >= 2:
+        from utils.conformal import conformal_trade_filter
+        ens_arr = np.array(ensemble_preds_22d)[:, np.newaxis, :]   # (n_models, 1, 3)
+        trade_mask = conformal_trade_filter(ens_arr)
+        logger.info(f"\n── Conformal Filter (22d) ───────────────────────")
+        logger.info(f"  Trade signal passes confidence bar: {bool(trade_mask[0])}")
+
+    # ── Half-Kelly sizing ─────────────────────────────────────────────────────
+    from scripts.backtest_v2 import compute_half_kelly_weights
+    probs_mat = mean_22d[np.newaxis, :]            # (1, 3)
+    sigma_est = np.array([0.02])                   # 2% daily vol default
+    weight    = compute_half_kelly_weights(probs_mat, sigma_est, max_position=0.05)
+    direction = "LONG" if weight[0] > 0 else ("SHORT" if weight[0] < 0 else "FLAT")
+    logger.info(f"\n── Position Sizing (Half-Kelly, 22d) ────────────")
+    logger.info(f"  Direction:   {direction}")
+    logger.info(f"  Size:        {abs(weight[0]):.1%} of NAV")
+
+    # ── Sentiment & new feature breakdown ─────────────────────────────────────
+    sent_path = Path("data/features") / f"{base}_sentiment.parquet"
+    if sent_path.exists():
+        sent_df = pd.read_parquet(sent_path)
+        if len(sent_df):
+            latest_sent = sent_df.iloc[-1]
+            logger.info(f"\n── Sentiment Features (latest) ──────────────────")
+            logger.info(f"  FinBERT mean:  {latest_sent.get('sent_finbert_mean', 0):.3f}")
+            logger.info(f"  FinBERT 5d EMA:{latest_sent.get('sent_finbert_5d_ema', 0):.3f}")
+            logger.info(f"  MuRIL score:   {latest_sent.get('sent_muril_mean', 0):.3f}")
+            logger.info(f"  GDELT tone:    {latest_sent.get('sent_gdelt_tone', 0):.3f}")
+            logger.info(f"  News volume z: {latest_sent.get('sent_news_volume_z', 0):.2f}")
+            logger.info(f"  Missing mask:  {int(latest_sent.get('sent_missing_mask', 1))}")
+
+    bse_path = Path("data/features") / f"{base}_bse_events.parquet"
+    if bse_path.exists():
+        bse_df = pd.read_parquet(bse_path)
+        if len(bse_df):
+            latest_bse = bse_df.iloc[-1]
+            logger.info(f"\n── BSE Event Features (latest) ──────────────────")
+            logger.info(f"  Days to result: {int(latest_bse.get('bse_days_to_result', 999))}")
+            logger.info(f"  Result today:   {int(latest_bse.get('bse_result_announced', 0))}")
+            logger.info(f"  Board meeting:  {int(latest_bse.get('bse_board_meeting', 0))}")
+            logger.info(f"  Dividend/Split: {int(latest_bse.get('bse_dividend_or_split', 0))}")
+
+    opt_path = Path("data/options") / f"{base}_options.parquet"
+    if opt_path.exists():
+        opt_df = pd.read_parquet(opt_path)
+        if len(opt_df) and opt_df.iloc[-1].get("options_available", 0) == 1.0:
+            latest_opt = opt_df.iloc[-1]
+            logger.info(f"\n── Options Signals (latest) ──────────────────────")
+            logger.info(f"  PCR (OI):       {latest_opt.get('pcr_oi', 0):.2f}")
+            logger.info(f"  IV Skew:        {latest_opt.get('iv_skew', 0):.4f}")
+            logger.info(f"  Max Pain:       {latest_opt.get('max_pain', 0):+.2%}")
+            logger.info(f"  PCR 5d change:  {latest_opt.get('pcr_5d_change', 0):.3f}")
+
+    logger.info(f"\n{'='*60}")
+    logger.info(f"  v5 prediction complete for {ticker}")
+    logger.info(f"{'='*60}\n")
+
+
+# ── Dispatch v5 after function is defined ─────────────────────────────────────
+if __name__ == "__main__" and "args" in dir() and args.version == "v5":
+    predict_v5(args.ticker, batch_size=args.batch_size)

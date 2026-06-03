@@ -1,0 +1,4 @@
+class,precision,recall,f1,support,n_predicted
+DOWN,0.2353,0.0007,0.0014,5825,17
+NEUTRAL,0.6907,0.9967,0.816,22424,32358
+UP,0.1908,0.0059,0.0114,4257,131

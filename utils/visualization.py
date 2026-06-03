@@ -106,8 +106,8 @@ def plot_prediction_chart(
             t_frac  = np.linspace(0, 1.0, 300)
             dates_c = [last_date + pd.Timedelta(days=float(total_cal * f)) for f in t_frac]
             mid_c   = last_close * np.exp(exp_ret * t_frac)
-            up_c    = last_close * np.exp(exp_ret * t_frac + 1.96 * sigma * np.sqrt(t_frac))
-            dn_c    = last_close * np.exp(exp_ret * t_frac - 1.96 * sigma * np.sqrt(t_frac))
+            up_c    = last_close * np.exp(exp_ret * t_frac + 1.2 * sigma * np.sqrt(t_frac))
+            dn_c    = last_close * np.exp(exp_ret * t_frac - 1.5 * sigma * np.sqrt(t_frac))
 
             ax.fill_between(dates_c, mid_c, up_c, alpha=0.17, color="#2ecc71", zorder=2)
             ax.fill_between(dates_c, dn_c,  mid_c, alpha=0.17, color="#e74c3c", zorder=2)

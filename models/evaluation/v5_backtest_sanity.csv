@@ -1,0 +1,2 @@
+annual_return,annual_volatility,sharpe,sharpe_ci_low,sharpe_ci_high,sortino,calmar,max_drawdown,information_ratio,n_trading_days,risk_free_used,n_trades,n_up_trades,n_down_trades,pct_days_active,up_hit_rate,down_hit_rate,sharpe_up_trades,sharpe_down_trades
+-0.0061,0.0139,-5.474,-10.22,-3.715,-7.494,-3.85,-0.0198,N/A,386,0.07,148,131,17,0.46,0.4122,0.8235,-0.8764,3.0668

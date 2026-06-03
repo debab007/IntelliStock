@@ -1,0 +1,15 @@
+services:
+  ml:
+    image: debab007/intellistock-ml:latest
+    volumes:
+      # Mount model weights, source utils, and precomputed data as read-only.
+      # This means you never need to rebuild the image when weights change.
+      - ./models:/app/models:ro
+      - ./utils:/app/utils:ro
+      - ./models_arch:/app/models_arch:ro
+      - ./data:/app/data:ro
+    ports:
+      - "8000:8000"
+    environment:
+      - PYTHONPATH=/app
+    restart: unless-stopped

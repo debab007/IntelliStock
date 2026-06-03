@@ -206,3 +206,199 @@ def ticker_to_company(ticker: str) -> str:
         if base.startswith(key.upper().replace("-", "").replace("&", "")):
             return name
     return base   # fallback: use the stripped ticker itself
+
+
+# ── IntelliStock v5 feature configuration ─────────────────────────────────────
+
+# Sentiment features (8) — new for v5
+SENTIMENT_FEATURE_COLS = [
+    "sent_finbert_mean",
+    "sent_finbert_std",
+    "sent_finbert_5d_ema",
+    "sent_muril_mean",
+    "sent_news_volume_z",
+    "sent_gdelt_tone",
+    "sent_missing_mask",
+    "sent_fls_count",
+]
+
+# BSE corporate event features (8) — new for v5
+BSE_EVENT_FEATURE_COLS = [
+    "bse_result_announced",
+    "bse_board_meeting",
+    "bse_insider_trade",
+    "bse_dividend_or_split",
+    "bse_agm",
+    "bse_event_count",
+    "bse_days_to_result",
+    "bse_days_since_result",
+]
+
+# FII/DII flow features (6) — new for v5
+FII_DII_FEATURE_COLS = [
+    "fii_net_flow",
+    "dii_net_flow",
+    "fii_net_flow_z20",
+    "dii_net_flow_z20",
+    "fii_dii_divergence",
+    "inst_flow_5d_sum",
+]
+
+# Options features (5) — new for v5
+OPTIONS_FEATURE_COLS = [
+    "pcr_oi",
+    "iv_skew",
+    "max_pain",
+    "pcr_5d_change",
+    "options_available",
+]
+
+# Original 46 features — unchanged from v4
+V4_FEATURE_COLS = [
+    "Open", "High", "Low", "Close", "Volume",
+    "MA_20", "EMA_10", "EMA_20", "EMA_50",
+    "RSI", "MACD", "MACD_signal", "MACD_diff",
+    "Stoch_K", "Stoch_D", "Williams_R",
+    "BB_pct", "ATR_14",
+    "Vol_10d", "Vol_Ratio", "Vol_Spike",
+    "ADX", "CCI", "OBV", "Volume_MA_ratio",
+    "Returns", "Volatility", "Ret_5d", "Ret_22d", "RS_5d", "RS_22d",
+    "Nifty_Return", "Nifty_Volatility", "Price_to_MA50", "RSI_MA10",
+    "DOW_sin", "DOW_cos", "MOY_sin", "MOY_cos",
+    "Z_Score_20", "Excess_Return",
+    "IndiaVIX_Level", "IndiaVIX_Change", "IndiaVIX_ZScore",
+    "USDINR_Return", "Crude_Return",
+]
+
+# v5 total: 46 + 8 + 8 + 6 + 5 = 73 features
+V5_FEATURE_COLS = (V4_FEATURE_COLS + SENTIMENT_FEATURE_COLS +
+                   BSE_EVENT_FEATURE_COLS + FII_DII_FEATURE_COLS +
+                   OPTIONS_FEATURE_COLS)
+
+N_FEATURES_V5 = len(V5_FEATURE_COLS)  # should be 73
+
+# Ticker name aliases for NER filtering
+TICKER_NAMES = {
+    "TCS":          ["Tata Consultancy Services", "TCS", "Tata Consultancy"],
+    "INFY":         ["Infosys", "INFY", "Infosys Limited"],
+    "HCLTECH":      ["HCL Technologies", "HCL Tech", "HCLTECH"],
+    "WIPRO":        ["Wipro", "Wipro Limited"],
+    "TECHM":        ["Tech Mahindra", "TechM"],
+    "LTIM":         ["LTIMindtree", "LTI Mindtree", "LTIM"],
+    "HDFCBANK":     ["HDFC Bank", "HDFC Banking", "HDFCBANK"],
+    "ICICIBANK":    ["ICICI Bank", "ICICI Banking"],
+    "KOTAKBANK":    ["Kotak Mahindra Bank", "Kotak Bank"],
+    "BAJFINANCE":   ["Bajaj Finance", "Bajaj Financial"],
+    "HINDUNILVR":   ["Hindustan Unilever", "HUL"],
+    "ITC":          ["ITC Limited", "ITC Ltd"],
+    "NESTLEIND":    ["Nestle India", "Nestlé India"],
+    "BRITANNIA":    ["Britannia Industries", "Britannia"],
+    "RELIANCE":     ["Reliance Industries", "Reliance", "RIL", "Mukesh Ambani"],
+    "ONGC":         ["ONGC", "Oil and Natural Gas", "Oil & Natural Gas"],
+    "GAIL":         ["GAIL India", "GAIL Limited"],
+    "NTPC":         ["NTPC Limited", "NTPC", "National Thermal Power"],
+    "BPCL":         ["Bharat Petroleum", "BPCL"],
+    "IOC":          ["Indian Oil", "IOC", "Indian Oil Corporation"],
+    "TATAMOTORS":   ["Tata Motors", "Tata Motor"],
+    "MARUTI":       ["Maruti Suzuki", "Maruti"],
+    "EICHERMOT":    ["Eicher Motors", "Royal Enfield"],
+    "BAJAJ-AUTO":   ["Bajaj Auto", "Bajaj-Auto"],
+    "TATASTEEL":    ["Tata Steel", "Tata Steel Limited"],
+    "JSWSTEEL":     ["JSW Steel", "JSW"],
+    "HINDALCO":     ["Hindalco", "Hindalco Industries"],
+    "COALINDIA":    ["Coal India", "CIL"],
+    "SUNPHARMA":    ["Sun Pharmaceutical", "Sun Pharma"],
+    "CIPLA":        ["Cipla", "Cipla Limited"],
+    "DRREDDY":      ["Dr Reddy", "Dr. Reddy's", "DRL"],
+    "LUPIN":        ["Lupin Limited", "Lupin"],
+    "BIOCON":       ["Biocon", "Biocon Limited"],
+    "BHARTIARTL":   ["Bharti Airtel", "Airtel"],
+    "IDEA":         ["Vodafone Idea", "Vi", "Idea Cellular"],
+    "ULTRACEMCO":   ["UltraTech Cement", "Ultratech"],
+    "GRASIM":       ["Grasim Industries", "Grasim"],
+    "LT":           ["Larsen and Toubro", "L&T", "Larsen & Toubro"],
+    "IRCTC":        ["IRCTC", "Indian Railway Catering"],
+    "DMART":        ["Avenue Supermarts", "DMart", "D-Mart"],
+    "BEL":          ["Bharat Electronics", "BEL"],
+    "ADANIENT":     ["Adani Enterprises", "Adani Group"],
+    "ADANIPORTS":   ["Adani Ports", "APSEZ"],
+    "ADANIGREEN":   ["Adani Green Energy", "Adani Green"],
+    "SBIN":         ["State Bank of India", "SBI"],
+    "AXISBANK":     ["Axis Bank", "Axis Banking"],
+    "INDUSINDBK":   ["IndusInd Bank", "IndusInd"],
+    "YESBANK":      ["Yes Bank", "Yes Banking"],
+    "IDFCFIRSTB":   ["IDFC First Bank", "IDFC"],
+    "BANKBARODA":   ["Bank of Baroda", "BOB"],
+    "PNB":          ["Punjab National Bank", "PNB"],
+    "BAJAJFINSV":   ["Bajaj Finserv", "BFS"],
+    "HDFC":         ["HDFC Limited", "HDFC"],
+    "IDBI":         ["IDBI Bank", "IDBI"],
+    "FEDERALBNK":   ["Federal Bank", "Federal Banking"],
+    "DABUR":        ["Dabur India", "Dabur"],
+    "MARICO":       ["Marico Limited", "Marico"],
+    "COLPAL":       ["Colgate Palmolive", "Colgate"],
+    "GODREJCP":     ["Godrej Consumer", "Godrej CP"],
+    "UBL":          ["United Breweries", "Kingfisher"],
+    "TATACONSUM":   ["Tata Consumer Products", "Tata Consumer"],
+    "POWERGRID":    ["Power Grid Corporation", "PowerGrid"],
+    "HPCL":         ["Hindustan Petroleum", "HPCL"],
+    "TATAPOWER":    ["Tata Power", "Tata Power Company"],
+    "HEROMOTOCO":   ["Hero MotoCorp", "Hero Honda"],
+    "TVSMOTOR":     ["TVS Motor", "TVS"],
+    "ASHOKLEY":     ["Ashok Leyland", "AL"],
+    "M&M":          ["Mahindra and Mahindra", "M&M", "Mahindra"],
+    "BHARATFORG":   ["Bharat Forge", "BF"],
+    "SAIL":         ["Steel Authority of India", "SAIL"],
+    "NMDC":         ["NMDC Limited", "NMDC"],
+    "VEDL":         ["Vedanta Limited", "Vedanta"],
+    "JINDALSTEL":   ["Jindal Steel", "JSP"],
+    "NATIONALUM":   ["National Aluminium", "NALCO"],
+    "DIVISLAB":     ["Divi's Laboratories", "Divi"],
+    "AUROPHARMA":   ["Aurobindo Pharma", "Aurobindo"],
+    "GLENMARK":     ["Glenmark Pharmaceuticals", "Glenmark"],
+    "ABBOTINDIA":   ["Abbott India", "Abbott"],
+    "ZYDUSLIFE":    ["Zydus Lifesciences", "Zydus"],
+    "TATACOMM":     ["Tata Communications", "Tata Comm"],
+    "NETWORK18":    ["Network18", "Network 18"],
+    "DISHTV":       ["Dish TV", "DishTV"],
+    "SHREECEM":     ["Shree Cement", "Shree"],
+    "AMBUJACEM":    ["Ambuja Cements", "Ambuja"],
+    "ACC":          ["ACC Limited", "ACC Cement"],
+    "MPHASIS":      ["Mphasis Limited", "Mphasis"],
+    "COFORGE":      ["Coforge Limited", "Coforge"],
+    "PERSISTENT":   ["Persistent Systems", "Persistent"],
+}
+
+# BSE scrip codes (look up missing ones at bseindia.com)
+BSE_SCRIP_CODES = {
+    "TCS": "532540", "INFY": "500209", "HCLTECH": "532281",
+    "WIPRO": "507685", "RELIANCE": "500325", "HDFCBANK": "500180",
+    "ICICIBANK": "532174", "KOTAKBANK": "500247", "BAJFINANCE": "500034",
+    "HINDUNILVR": "500696", "ITC": "500875", "NESTLEIND": "500790",
+    "TATAMOTORS": "500570", "MARUTI": "532500", "TATASTEEL": "500470",
+    "JSWSTEEL": "500228", "HINDALCO": "500440", "SUNPHARMA": "524715",
+    "CIPLA": "500087", "DRREDDY": "500124", "LUPIN": "500257",
+    "BHARTIARTL": "532454", "ULTRACEMCO": "532538", "LT": "500510",
+    "ADANIENT": "512599", "ADANIPORTS": "532921", "NTPC": "532555",
+    "ONGC": "500312", "BPCL": "500547", "COALINDIA": "533278",
+    "SBIN": "500112", "AXISBANK": "532215", "INDUSINDBK": "532187",
+    "BAJAJFINSV": "532978", "POWERGRID": "532898", "TATAPOWER": "500400",
+    "HEROMOTOCO": "500182", "TATASTEEL": "500470", "EICHERMOT": "505200",
+}
+
+
+def set_all_seeds(seed: int = 42) -> None:
+    """Set all random seeds for reproducibility (Python, NumPy, PyTorch)."""
+    import random
+    import numpy as np
+    random.seed(seed)
+    np.random.seed(seed)
+    try:
+        import torch
+        torch.manual_seed(seed)
+        if torch.cuda.is_available():
+            torch.cuda.manual_seed_all(seed)
+            torch.backends.cudnn.deterministic = True
+            torch.backends.cudnn.benchmark = False
+    except ImportError:
+        pass

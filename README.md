@@ -1,3 +1,102 @@
+# IntelliStock v5 — Multi-Horizon NSE Stock Direction Prediction
+*B.Tech Final Year Project — Debasish Bhuyan*
+
+> **v5 upgrade**: Triple-barrier labels · Temporal Fusion Transformer · Cross-modal sentiment fusion ·
+> MuRIL Hindi NLP · Sector graph attention · Meta-labeling · EnbPI conformal prediction ·
+> Long-short portfolio with half-Kelly sizing.
+
+A machine learning pipeline that predicts the **5-day and 22-day direction** (UP / NEUTRAL / DOWN) of 90 Indian NSE-listed stocks using an ensemble of Temporal Fusion Transformers trained on 73 features across 10 years of data.
+
+---
+
+## Architecture (v5)
+
+```
+┌─────────────────────────────────────────────────────────────────────┐
+│                     IntelliStock v5 Pipeline                        │
+├─────────────────────────────────────────────────────────────────────┤
+│  DATA SOURCES (free, open)                                          │
+│  ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌──────────┐ │
+│  │ yfinance │ │  Kaggle  │ │  GDELT   │ │   BSE    │ │  NSE F&O │ │
+│  │  OHLCV   │ │  News    │ │  Tone    │ │ Announce │ │ Bhavcopy │ │
+│  └────┬─────┘ └────┬─────┘ └────┬─────┘ └────┬─────┘ └────┬─────┘ │
+│       │       Feature Engineering (73 features)             │       │
+│       │  46 v4 tech + 8 sentiment + 8 BSE + 6 FII/DII + 5 Opt     │
+│  ┌────▼─────────────────────────────────────────────────────▼────┐  │
+│  │         IntelliStockTFT — Temporal Fusion Transformer         │  │
+│  │  Price LSTM ←── Cross-Attention ──► Sentiment BiLSTM          │  │
+│  │  + GATConv Sector Graph (90 stocks, dynamic correlations)     │  │
+│  │  Dual Heads: Regression + 3-class Classification per horizon  │  │
+│  └────────────────────────┬───────────────────────────────────────┘  │
+│                           │ 5-seed ensemble                          │
+│  ┌────────────────────────▼───────────────────────────────────────┐  │
+│  │  EnbPI Conformal Filter + LightGBM Meta-Labeler                │  │
+│  │  Half-Kelly Sizing · VIX Regime · Sector Cap · Long-Short      │  │
+│  └────────────────────────────────────────────────────────────────┘  │
+└─────────────────────────────────────────────────────────────────────┘
+```
+
+## Results
+
+| Metric | v4 Baseline | v5 Target |
+|--------|-------------|-----------|
+| 5d accuracy | 33.34% | 40–44% |
+| 22d accuracy | 35.35% | 42–46% |
+| PT test p-value (22d) | ~0.04 | < 0.001 |
+| IC (22d, Spearman) | ~0.02 | 0.05–0.07 |
+| Sharpe (long-only) | 0.54 | 0.8–1.0 |
+| Sharpe (long-short) | N/A | 1.0–1.3 |
+| Max drawdown | ~35% | < 15% |
+
+---
+
+## Setup
+
+```bash
+# 1. Install dependencies
+pip install -r requirements_v2.txt
+
+# 2. Download Kaggle Indian Financial News manually:
+#    https://www.kaggle.com/datasets/hkapoor/indian-financial-news-articles-20032020
+#    Place at: data/news/kaggle_indian_news.csv
+
+# 3. Run full pipeline
+bash run_all.sh
+
+# 4. Predict (v5)
+python scripts/predict.py --ticker RELIANCE.NS --version v5
+
+# 5. Predict (v4 — unchanged)
+python scripts/predict.py --ticker RELIANCE.NS --version v4
+```
+
+---
+
+## Disclaimers
+
+> ⚠️ **Academic project only.** NOT investment advice. Not for real capital management.
+
+> ⚠️ **Survivorship bias:** Universe = 90 stocks surviving to 2024. See Ranse et al. (arXiv:2603.19380).
+
+> ⚠️ **Risk-free rate:** Sharpe uses India 10Y G-Sec (~7%), not 0%.
+
+---
+
+## References
+
+1. López de Prado (2018). *Advances in Financial Machine Learning*. Wiley.
+2. Lim et al. (2021). Temporal Fusion Transformers. *IJF*, 37(4).
+3. Xu & Xie (2021). EnbPI Conformal Prediction. *ICML*.
+4. Pesaran & Timmermann (1992). PT directional test. *JBES*.
+5. Pei et al. (2025). Cross-Modal Temporal Fusion. arXiv:2504.13522.
+6. Ranse et al. (2025). Survivorship Bias on NSE. arXiv:2603.19380.
+
+---
+
+*v4 original README below (preserved for compatibility)*
+
+---
+
 # IntelliStock — NSE Stock Direction Prediction with LSTM
 
 A machine learning pipeline that predicts the **next-day direction** (UP / DOWN) of Indian NSE-listed stocks using a universal LSTM classifier trained on 90 stocks across 11 years of data.
